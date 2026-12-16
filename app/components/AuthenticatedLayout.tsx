@@ -1,6 +1,8 @@
 import { observer } from "mobx-react";
 import * as React from "react";
 import { useLocation } from "react-router-dom";
+import { WorkspaceFrame } from "~/components/workspace";
+import "~/components/workspace/index.css";
 import ErrorSuspended from "~/scenes/Errors/ErrorSuspended";
 import Layout from "~/components/Layout";
 import RegisterKeyDown from "~/components/RegisterKeyDown";
@@ -101,20 +103,22 @@ const AuthenticatedLayout: React.FC = ({ children }: Props) => {
   );
 
   return (
-    <DocumentContextProvider>
-      <RightSidebarProvider>
-        <PortalContext.Provider value={layoutRef.current}>
-          <Layout title={team.name} sidebar={sidebar} ref={layoutRef}>
-            <RegisterKeyDown trigger="n" handler={goToNewDocument} />
-            <RegisterKeyDown trigger="t" handler={goToSearch} />
-            <RegisterKeyDown trigger="/" handler={goToSearch} />
-            {children}
-            <CommandBar />
-            <NotificationBadge />
-          </Layout>
-        </PortalContext.Provider>
-      </RightSidebarProvider>
-    </DocumentContextProvider>
+    <WorkspaceFrame area="outline">
+      <DocumentContextProvider>
+        <RightSidebarProvider>
+          <PortalContext.Provider value={layoutRef.current}>
+            <Layout title={team.name} sidebar={sidebar} ref={layoutRef}>
+              <RegisterKeyDown trigger="n" handler={goToNewDocument} />
+              <RegisterKeyDown trigger="t" handler={goToSearch} />
+              <RegisterKeyDown trigger="/" handler={goToSearch} />
+              {children}
+              <CommandBar />
+              <NotificationBadge />
+            </Layout>
+          </PortalContext.Provider>
+        </RightSidebarProvider>
+      </DocumentContextProvider>
+    </WorkspaceFrame>
   );
 };
 

@@ -145,7 +145,7 @@ type WrapperProps = {
 };
 
 const Wrapper = styled(Flex)<WrapperProps>`
-  top: 0;
+  top: var(--ocw-mobile-height, 0px);
   z-index: ${depths.header};
   position: sticky;
   background: ${s("background")};

@@ -7,10 +7,11 @@ This fork tracks [`outline/outline`](https://github.com/outline/outline) with a 
 | Change | File(s) | Why |
 |---|---|---|
 | GHCR build workflow | `.github/workflows/build-ghcr.yml` | Builds and pushes a custom image to `ghcr.io/onecorp-australia/outline:latest` on every push to `main` and `feature/**` branches. The Hostinger VPS pulls from this registry. |
+| Workspace navigation | `app/components/Authenticated.tsx`, `AuthenticatedLayout.tsx`, `Header.tsx` and `workspace/` | Show the shared app menu on authenticated screens when launched from OneCorp Workspace. |
 
-There are currently no source-code changes from upstream — the fork exists purely to
-control how and where the image is built. Keeping it that way makes upstream merges
-trivial, so prefer configuration or a generic Outline feature over patching source.
+Regenerate the menu from the `onecorp-workspace` repository with
+`node scripts/build-rail.mjs /absolute/path/to/outline-onecorp/app/components/workspace`.
+Check the output with the same command followed by `--check`.
 
 ## Image registry
 
@@ -24,13 +25,17 @@ trivial, so prefer configuration or a generic Outline feature over patching sour
 
 ## How the Hostinger VPS uses this image
 
-In `/opt/outline/docker-compose.yml` (or wherever the deploy lives) on the VPS, the `image:` line points at `ghcr.io/onecorp-australia/outline:latest` instead of upstream `outlinewiki/outline:latest`. To deploy a new build:
+After a successful build, record the previous image for rollback and pin the
+`outline` service in `/docker/outline-bxp3/docker-compose.yml` to
+`ghcr.io/onecorp-australia/outline:main-<sha7>`. Recreate only that service.
 
 ```bash
-# On the VPS, after a GitHub Actions build completes
-cd /opt/outline
-docker compose pull
-docker compose up -d
+cd /docker/outline-bxp3
+sudo docker compose config --quiet
+sudo docker compose pull outline
+sudo docker compose up -d --no-deps outline
+sudo docker compose ps outline
+curl -fsS https://kb.onecorp.au/_health
 ```
 
 To roll back to a specific older build, change the tag to the `<branch>-<sha7>` form and re-pull.

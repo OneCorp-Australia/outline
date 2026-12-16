@@ -5,6 +5,7 @@ import { Redirect } from "react-router-dom";
 import useCurrentUser from "~/hooks/useCurrentUser";
 import useStores from "~/hooks/useStores";
 import { changeLanguage } from "~/utils/language";
+import { rememberWorkspace } from "~/components/workspace";
 import LoadingIndicator from "./LoadingIndicator";
 
 type Props = {
@@ -25,6 +26,12 @@ const Authenticated = ({ children }: Props) => {
   }, [i18n, language]);
 
   const shouldLogout = !auth.authenticated && !auth.isFetching;
+
+  // Persist an explicit Workspace request before an unauthenticated visit is
+  // redirected through the normal Outline sign-in flow.
+  useEffect(() => {
+    rememberWorkspace("outline");
+  }, []);
 
   // Passive logout when we land here without an authenticated session – note we
   // intentionally do not revoke the server-side token, as that would clobber
