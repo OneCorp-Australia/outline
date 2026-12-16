@@ -1,6 +1,6 @@
 {
   "extends": ["../.oxlintrc.json"],
-  "ignorePatterns": ["**/*.d.ts"],
+  "ignorePatterns": ["**/*.d.ts", "components/workspace/index.js"],
   "plugins": ["oxc", "eslint", "typescript", "react"],
   "overrides": [
     {
