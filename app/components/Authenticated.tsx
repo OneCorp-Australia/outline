@@ -8,6 +8,10 @@ import { changeLanguage } from "~/utils/language";
 import { rememberWorkspace } from "~/components/workspace";
 import LoadingIndicator from "./LoadingIndicator";
 
+// Only staff routes load this module. Redirect replaces the URL on mount,
+// before an effect could read the original Workspace query on a cold login.
+rememberWorkspace("outline");
+
 type Props = {
   children: JSX.Element;
 };
@@ -26,12 +30,6 @@ const Authenticated = ({ children }: Props) => {
   }, [i18n, language]);
 
   const shouldLogout = !auth.authenticated && !auth.isFetching;
-
-  // Persist an explicit Workspace request before an unauthenticated visit is
-  // redirected through the normal Outline sign-in flow.
-  useEffect(() => {
-    rememberWorkspace("outline");
-  }, []);
 
   // Passive logout when we land here without an authenticated session – note we
   // intentionally do not revoke the server-side token, as that would clobber
