@@ -1,0 +1,165 @@
+name: Verify Outline dependency remediation
+
+on:
+  push:
+    branches: [codex/outline-dependency-remediation-554a5d96]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-image:
+    if: github.repository_id == '1244377730' && github.actor_id == '205884859'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BASE_IMAGE: outline-base:verify-${{ github.sha }}
+      IMAGE: outline-verify:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+
+      - name: Require the reviewed Workspace source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "2d28846beb1e38b55afc47c3f83403596a909f89"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/verify-outline-dependencies.yml
+
+      - name: Build the Linux AMD64 image on the runner
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -f Dockerfile.base -t "$BASE_IMAGE" .
+          docker build --platform linux/amd64 -f Dockerfile -t "$IMAGE" \
+            --build-arg "BASE_IMAGE=$BASE_IMAGE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+
+      - name: Check the image without starting the app or a database
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE")" = linux/amd64
+          sha256sum package.json server/migrations/*.js > "$RUNNER_TEMP/outline.sha256"
+          docker run --rm --network none --read-only \
+            -v "$RUNNER_TEMP/outline.sha256:/tmp/outline.sha256:ro" \
+            --entrypoint sha256sum "$IMAGE" --quiet -c /tmp/outline.sha256
+          docker run --rm -i --network none --read-only --entrypoint node "$IMAGE" - <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { createHash } = require("node:crypto");
+          const expected = new Map([
+            ["cross-spawn", "7.1.2"],
+            ["proxy-addr", "2.0.8"],
+            ["tar", "8.1.8"],
+            ["i18next-fs-backend", "2.6.6"],
+          ]);
+          const seen = new Set();
+          function inspect(dir) {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+              const child = path.join(dir, entry.name);
+              if (entry.name.startsWith("@")) {
+                inspect(child);
+                continue;
+              }
+              assert.notEqual(entry.name, "shell-quote");
+              if (expected.has(entry.name)) {
+                const pkg = JSON.parse(fs.readFileSync(path.join(child, "package.json")));
+                assert.equal(pkg.version, expected.get(entry.name), entry.name);
+                seen.add(entry.name);
+              }
+              const nested = path.join(child, "node_modules");
+              if (fs.existsSync(nested)) inspect(nested);
+            }
+          }
+          assert.equal(process.version, "v24.15.0");
+          assert.equal(require("./package.json").version, "1.7.1");
+          assert.equal(process.getuid(), 1001);
+          assert.equal(process.arch, "x64");
+          assert.equal(process.platform, "linux");
+          for (const [name, version] of Object.entries({
+            nodemailer: "10.6.7", mailparser: "3.15.5", i18next: "26.7.2",
+            "@modelcontextprotocol/sdk": "1.32.2", glob: "14.0.9",
+            zod: "4.6.7", "query-string": "9.5.1", "dd-trace": "5.139.0"
+          })) {
+            assert.equal(require("./node_modules/" + name + "/package.json").version, version, name);
+          }
+          assert.equal(typeof require("mailparser").simpleParser, "function");
+          assert.equal(typeof require("nodemailer").createTransport, "function");
+          assert.equal(typeof require("@modelcontextprotocol/sdk/server/index.js").Server, "function");
+          assert.equal(require("query-string").default.stringify({q:"hello world"}), "q=hello%20world");
+          assert.ok(require("glob").glob.sync("build/plugins/*/server/!(*.test|schema).js").length > 0);
+          assert.equal(require("./build/shared/i18n/crowdinPlurals.js").crowdinPlurals.type, "i18nFormat");
+          assert.ok(!fs.existsSync("node_modules/vitest"));
+          require("node:child_process").execFileSync(process.execPath, ["--check", "build/server/index.js"]);
+          inspect("node_modules");
+          assert.equal(seen.size, expected.size);
+          const manifest = JSON.parse(fs.readFileSync("build/app/.vite/manifest.json"));
+          const auth = manifest["app/components/Authenticated.tsx"];
+          const routes = manifest["app/routes/authenticated.tsx"];
+          const menu = auth.imports.find(id => manifest[id].name === "workspace");
+          assert.ok(menu && routes.imports.includes(menu));
+          const read = file => fs.readFileSync(path.join("build/app", file), "utf8");
+          const js = read(manifest[menu].file);
+          for (const marker of ["onecorp-workspace/rail/", "OneCorp Workspace", "Collapse Workspace menu",
+                                "Expand Workspace menu", "onecorp-workspace-mobile-menu", "Exit Workspace"]) {
+            assert.ok(js.includes(marker), marker);
+          }
+          const css = routes.css.find(file => read(file).includes(".onecorp-workspace-rail__nav"));
+          assert.ok(css);
+          console.log("Workspace CSS", createHash("sha256").update(read(css)).digest("hex"));
+          assert.match(read(auth.file), /\([`"']outline[`"']\)/);
+          assert.match(read(routes.file), /area:[`"']outline[`"']/);
+          assert.equal(fs.readdirSync("server/migrations").filter(f => f.endsWith(".js")).length, 289);
+          assert.equal(createHash("sha256").update(fs.readFileSync("build/shared/editor/embeds/index.js")).digest("hex"),
+            "bf36b784f9e9f2246d7d1b32a2988ad38e96e75bea01aea0b317566a4189cc78");
+          console.log("Workspace JS", createHash("sha256").update(js).digest("hex"));
+          console.log("Verified runtime dependencies, Workspace routes and styles, embeds and migration count.");
+          NODE
+          docker image inspect --format 'Verified image {{.Id}}' "$IMAGE"
+
+  test-server:
+    if: github.repository_id == '1244377730' && github.actor_id == '205884859'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24.15.0
+          package-manager-cache: false
+      - run: corepack enable && yarn install --immutable
+      - name: Migrate disposable PostgreSQL and run server tests
+        env:
+          NODE_ENV: test
+          REDIS_URL: redis://127.0.0.1:6379
+          URL: http://localhost:3000
+          NODE_OPTIONS: --max-old-space-size=8192
+          SMTP_USERNAME: localhost
+        run: |
+          set -euo pipefail
+          export SECRET_KEY="$(openssl rand -hex 32)"
+          export UTILS_SECRET="$(openssl rand -hex 32)"
+          export SLACK_VERIFICATION_TOKEN="$(openssl rand -hex 16)"
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          docker run --rm -d --name test-db -p 127.0.0.1::5432 \
+            -e POSTGRES_PASSWORD -e POSTGRES_DB=outline_test postgres:14.2
+          trap 'docker stop test-db >/dev/null' EXIT
+          port="$(docker port test-db 5432/tcp | cut -d: -f2)"
+          export DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:$port/outline_test"
+          for attempt in {1..30}; do
+            pg_isready -q -d "$DATABASE_URL" && break
+            sleep 1
+          done
+          pg_isready -q -d "$DATABASE_URL"
+          yarn sequelize db:migrate > "$RUNNER_TEMP/migrations.log"
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM "SequelizeMeta"')" = 289
+          yarn test:server --maxWorkers=2 --shard=${{ matrix.shard }}/4
