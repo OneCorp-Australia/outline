@@ -1,15 +1,18 @@
-name: Verify Outline Workspace image
+name: Publish verified private Outline Workspace image
 
 on:
   push:
-    branches: [codex/outline-workspace-security-554a5d96]
+    branches: [codex/outline-private-workspace-17a1e98d1]
 
 permissions:
   contents: read
 
 jobs:
   verify-image:
-    if: github.repository_id == '1244377730' && github.actor_id == '205884859'
+    if: github.repository_id == '1244377730' && github.actor_id == '205884859' && github.event.created && github.run_attempt == '1'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -19,11 +22,13 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
 
       - name: Require the reviewed Workspace source
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '1fa17e4e6dfabcb2fa7442c974fe3a2346a6352b'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/verify-outline-workspace.yml'
           git diff --exit-code f4416a0d7e964aa6d15586c65903cacc63c9cb8e HEAD -- . \
             ':!package.json' ':!yarn.lock' ':!.github/workflows/verify-outline-workspace.yml'
 
@@ -91,13 +96,63 @@ jobs:
           }
           const css = routes.css.find(file => read(file).includes(".onecorp-workspace-rail__nav"));
           assert.ok(css);
+          assert.equal(createHash("sha256").update(read(css)).digest("hex"),
+            "1321e379f8c183785a6278b4d720ce7cbf496759bd5f0830278ebbe7f19279b6");
           console.log("Workspace CSS", createHash("sha256").update(read(css)).digest("hex"));
           assert.match(read(auth.file), /\([`"']outline[`"']\)/);
           assert.match(read(routes.file), /area:[`"']outline[`"']/);
           assert.equal(fs.readdirSync("server/migrations").filter(f => f.endsWith(".js")).length, 289);
           assert.equal(createHash("sha256").update(fs.readFileSync("build/shared/editor/embeds/index.js")).digest("hex"),
             "1ff2b1a7618daf13c76a1a87f13a19620e716c14b75d8cb3d5469b0b01643046");
+          assert.equal(createHash("sha256").update(js).digest("hex"),
+            "c3555b191bfb6689998031c16614aeaf45823ab2e268dd7ad226d1e15327e6b6");
           console.log("Workspace JS", createHash("sha256").update(js).digest("hex"));
           console.log("Verified runtime dependencies, Workspace routes and styles, embeds and migration count.");
           NODE
           docker image inspect --format 'Verified image {{.Id}}' "$IMAGE"
+
+      - name: Publish one verified runtime image and check the digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          repository=ghcr.io/onecorp-australia/outline
+          tag="1.7.1-security-workspace-$GITHUB_SHA"
+          image="$repository:$tag"
+          check_target() {
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = 'f4416a0d7e964aa6d15586c65903cacc63c9cb8e'
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')" = "$GITHUB_SHA"
+            for package in outline-base outline; do
+              gh api "orgs/OneCorp-Australia/packages/container/$package" |
+                jq -e --arg name "$package" '
+                  .name == $name and .package_type == "container" and
+                  .owner.id == 265670386 and .visibility == "private"
+                ' > /dev/null
+            done
+          }
+          check_target
+          echo "Confirmed private OneCorp packages and current Workspace source."
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag "$IMAGE" "$image"
+          gh api --paginate --slurp 'orgs/OneCorp-Australia/packages/container/outline/versions?per_page=100' |
+            jq -e --arg tag "$tag" '
+              [ .[][] | .metadata.container.tags[] ] as $tags |
+              ($tags | index("latest")) != null and ($tags | index($tag)) == null
+            ' > /dev/null
+          check_target
+          docker push "$image"
+          check_target
+          digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test "$digest" = "sha256:$(docker buildx imagetools inspect --raw "$image" | sha256sum | cut -d' ' -f1)"
+          ref="$repository@$digest"
+          docker pull "$ref"
+          test "$(docker image inspect --format '{{.Id}}' "$ref")" = "$(docker image inspect --format '{{.Id}}' "$IMAGE")"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+          check_target
+          printf 'Verified candidate digest %s\n' "$digest"
+          echo "Verified private package and retrieved image ID and revision."
