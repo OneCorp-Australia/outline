@@ -1,0 +1,103 @@
+name: Verify Outline Workspace image
+
+on:
+  push:
+    branches: [codex/outline-workspace-security-554a5d96]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-image:
+    if: github.repository_id == '1244377730' && github.actor_id == '205884859'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BASE_IMAGE: outline-base:verify-${{ github.sha }}
+      IMAGE: outline-verify:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+
+      - name: Require the reviewed Workspace source
+        run: |
+          set -euo pipefail
+          git diff --exit-code f4416a0d7e964aa6d15586c65903cacc63c9cb8e HEAD -- . \
+            ':!package.json' ':!yarn.lock' ':!.github/workflows/verify-outline-workspace.yml'
+
+      - name: Build the Linux AMD64 image on the runner
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -f Dockerfile.base -t "$BASE_IMAGE" .
+          docker build --platform linux/amd64 -f Dockerfile -t "$IMAGE" \
+            --build-arg "BASE_IMAGE=$BASE_IMAGE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+
+      - name: Check the image without starting the app or a database
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE")" = linux/amd64
+          sha256sum package.json server/migrations/*.js > "$RUNNER_TEMP/outline.sha256"
+          docker run --rm --network none --read-only \
+            -v "$RUNNER_TEMP/outline.sha256:/tmp/outline.sha256:ro" \
+            --entrypoint sha256sum "$IMAGE" --quiet -c /tmp/outline.sha256
+          docker run --rm -i --network none --read-only --entrypoint node "$IMAGE" - <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { createHash } = require("node:crypto");
+          const expected = new Map([
+            ["cross-spawn", "7.1.0"],
+            ["proxy-addr", "2.0.8"],
+            ["tar", "7.5.19"],
+            ["i18next-fs-backend", "2.6.6"],
+          ]);
+          const seen = new Set();
+          function inspect(dir) {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+              const child = path.join(dir, entry.name);
+              if (entry.name.startsWith("@")) {
+                inspect(child);
+                continue;
+              }
+              assert.notEqual(entry.name, "shell-quote");
+              if (expected.has(entry.name)) {
+                const pkg = JSON.parse(fs.readFileSync(path.join(child, "package.json")));
+                assert.equal(pkg.version, expected.get(entry.name), entry.name);
+                seen.add(entry.name);
+              }
+              const nested = path.join(child, "node_modules");
+              if (fs.existsSync(nested)) inspect(nested);
+            }
+          }
+          assert.equal(process.version, "v24.15.0");
+          assert.equal(require("./package.json").version, "1.7.1");
+          inspect("node_modules");
+          assert.equal(seen.size, expected.size);
+          const manifest = JSON.parse(fs.readFileSync("build/app/.vite/manifest.json"));
+          const auth = manifest["app/components/Authenticated.tsx"];
+          const routes = manifest["app/routes/authenticated.tsx"];
+          const menu = auth.imports.find(id => manifest[id].name === "workspace");
+          assert.ok(menu && routes.imports.includes(menu));
+          const read = file => fs.readFileSync(path.join("build/app", file), "utf8");
+          const js = read(manifest[menu].file);
+          for (const marker of ["onecorp-workspace/rail/", "OneCorp Workspace", "Collapse Workspace menu",
+                                "Expand Workspace menu", "onecorp-workspace-mobile-menu", "Exit Workspace"]) {
+            assert.ok(js.includes(marker), marker);
+          }
+          const css = routes.css.find(file => read(file).includes(".onecorp-workspace-rail__nav"));
+          assert.ok(css);
+          console.log("Workspace CSS", createHash("sha256").update(read(css)).digest("hex"));
+          assert.match(read(auth.file), /\([`"']outline[`"']\)/);
+          assert.match(read(routes.file), /area:[`"']outline[`"']/);
+          assert.equal(fs.readdirSync("server/migrations").filter(f => f.endsWith(".js")).length, 289);
+          assert.equal(createHash("sha256").update(fs.readFileSync("build/shared/editor/embeds/index.js")).digest("hex"),
+            "1ff2b1a7618daf13c76a1a87f13a19620e716c14b75d8cb3d5469b0b01643046");
+          console.log("Workspace JS", createHash("sha256").update(js).digest("hex"));
+          console.log("Verified runtime dependencies, Workspace routes and styles, embeds and migration count.");
+          NODE
+          docker image inspect --format 'Verified image {{.Id}}' "$IMAGE"
