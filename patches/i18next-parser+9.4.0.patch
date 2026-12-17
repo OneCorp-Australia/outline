@@ -1,0 +1,18 @@
+diff --git a/node_modules/i18next-parser/dist/transform.js b/node_modules/i18next-parser/dist/transform.js
+--- a/node_modules/i18next-parser/dist/transform.js
++++ b/node_modules/i18next-parser/dist/transform.js
+@@ -211,9 +211,11 @@
+               _this2.options.pluralSeparator !== false &&
+               entry.count !== undefined)
+               {
+-                _this2.i18next.services.pluralResolver.
+-                getSuffixes(locale, { ordinal: entry.ordinal }).
+-                forEach(function (suffix) {
++                // Retain Crowdin v3 keys for Outline's English source catalogue.
++                var suffixes = _this2.options.i18nextOptions.compatibilityJSON === 'v3'
++                  ? ['', '_plural']
++                  : _this2.i18next.services.pluralResolver.getSuffixes(locale, { ordinal: entry.ordinal });
++                suffixes.forEach(function (suffix) {
+                   transformEntry(entry, suffix);
+                 });
+               } else {
