@@ -10,10 +10,12 @@ export const FilesCreateSchema = z.object({
       .refine(ValidateKey.isValid, { message: ValidateKey.message })
       .transform(ValidateKey.sanitize),
   }),
-  file: z.custom<formidable.File>(),
 });
 
-export type FilesCreateReq = z.infer<typeof FilesCreateSchema>;
+// The multipart middleware checks and attaches the file after body validation.
+export type FilesCreateReq = z.infer<typeof FilesCreateSchema> & {
+  file: formidable.File;
+};
 
 export const FilesGetSchema = z.object({
   query: z

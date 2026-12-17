@@ -33,6 +33,21 @@ describe("#files.create", () => {
     expect(res.status).toEqual(400);
   });
 
+  it("rejects a multipart request with a valid key but no file", async () => {
+    const user = await buildUser();
+    const form = new FormData();
+    form.append("key", `uploads/${user.id}/${randomUUID()}/example.txt`);
+    const res = await server.post("/api/files.create", user, {
+      headers: form.getHeaders(),
+      body: form,
+    });
+
+    expect(res.status).toEqual(400);
+    expect((await res.json()).message).toEqual(
+      "Request must include a file parameter"
+    );
+  });
+
   it("should fail with status 401 if associated attachment does not belong to user", async () => {
     const user = await buildUser();
     const fileName = "images.docx";
