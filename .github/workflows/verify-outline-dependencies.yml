@@ -24,7 +24,7 @@ jobs:
       - name: Require the reviewed Workspace source
         run: |
           set -euo pipefail
-          test "$(git rev-parse 'HEAD^1^{tree}')" = "2d28846beb1e38b55afc47c3f83403596a909f89"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "c020b7c5fa3b3b750001e009f9408541d208808e"
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/verify-outline-dependencies.yml
 
       - name: Build the Linux AMD64 image on the runner
